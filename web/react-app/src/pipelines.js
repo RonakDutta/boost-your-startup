@@ -35,10 +35,11 @@ export const FAILURE_PIPELINE = {
     { id: 'index', label: 'Parse code', sub: 'AST, no AI', agents: ['Code Structure Indexer'], col: 0, row: 0, deps: [] },
     { id: 'scan', label: 'Find failure points', sub: '11 checks, CWE', agents: ['Failure Scanner'], col: 1, row: 0, deps: ['index'] },
     { id: 'spread', label: 'Failure spread', sub: 'Call graph', agents: ['Failure Spread'], col: 2, row: 1, deps: ['scan'] },
-    { id: 'research', label: 'Research papers', sub: 'arXiv · S2 · OpenAlex', agents: ['Failure Research'], col: 2, row: 0, deps: ['scan'], star: true },
-    { id: 'fix', label: 'Suggest fixes', sub: 'AI, 1 call', agents: ['Fix Advisor'], col: 3, row: 0, deps: ['research', 'spread'] },
-    { id: 'critic', label: 'Check fixes', sub: 'Code, no AI', agents: ['Fix Critic'], col: 4, row: 0, deps: ['fix'] },
-    { id: 'report', label: 'Report', sub: 'Read-only', agents: [], col: 5, row: 0, deps: ['critic'], final: true },
+    { id: 'research', label: 'Find solutions', sub: 'Papers: arXiv · S2 · OpenAlex', agents: ['Solution Research'], col: 2, row: 0, deps: ['scan'], star: true },
+    { id: 'rank', label: 'Pick a solution', sub: 'Score, no AI', agents: ['Solution Ranking'], col: 3, row: 0, deps: ['research'] },
+    { id: 'fix', label: 'Write the fix', sub: 'AI, 1 call', agents: ['Fix Writer'], col: 4, row: 0, deps: ['rank', 'spread'] },
+    { id: 'critic', label: 'Check fixes', sub: 'Code, no AI', agents: ['Fix Critic'], col: 5, row: 0, deps: ['fix'] },
+    { id: 'report', label: 'Report', sub: 'Read-only', agents: [], col: 6, row: 0, deps: ['critic'], final: true },
   ],
 }
 

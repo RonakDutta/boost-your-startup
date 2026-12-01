@@ -67,8 +67,8 @@ AGENT_MAX_TOKENS = {
     # The app design (JSON: kind, fields, sample records, rule) is the normal path;
     # "prototype" is only used when no standard app shape fits.
     "prototype_design": 2600,  # a shop design lists up to 10 products with 8 fields
-    # Failure Simulator: fixes + research notes for up to 5 failure points.
-    "failure_fix": 2600,
+    # Failure Simulator: code for the chosen solution at up to 5 failure points (+ settings, reason).
+    "failure_fix": 3000,
     "prototype": 4800,
     "prototype_fix": 4000,
 }

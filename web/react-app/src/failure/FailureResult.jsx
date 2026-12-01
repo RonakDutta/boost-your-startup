@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import TraceView from '../components/TraceView.jsx'
 import { Bar, More, SafeLink, Score, Source, Tabs, Tag, plainText, useScrollTo } from '../components/ui.jsx'
-import { Columns, FlowGraph, HBars, SplitBar, yearColumns } from '../components/charts.jsx'
+import { FlowGraph, HBars, SplitBar } from '../components/charts.jsx'
 
 const SEV_TONE = { high: 'risk', medium: 'warn', low: '' }
 const SEV_CHART = { high: 'risk', medium: 'warn', low: 'low' }
@@ -78,8 +78,8 @@ function Overview({ out, goTo }) {
   const r = out.readiness || {}
   const c = out.counts || {}
   const v = out.verification || {}
-  const groups = out.research || []
-  const papers = groups.reduce((n, g) => n + g.papers.length, 0)
+  const sols = out.solutions || []
+  const papers = sols.reduce((n, g) => n + g.papers.length, 0)
   const tone = r.score >= 85 ? 'good' : r.score >= 60 ? 'warn' : 'risk'
   const lost = (sev) => (r.penalties || []).filter((p) => p.severity === sev).reduce((n, p) => n + p.points, 0)
   const byFile = {}
@@ -131,18 +131,18 @@ function Overview({ out, goTo }) {
       <SpreadGraph out={out} goTo={goTo} />
 
       <div className="grid g3">
-        <button type="button" className="card stat" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => goTo('research')}>
+        <button type="button" className="card stat" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => goTo('solutions')}>
           <div className="value">{papers}</div>
-          <div className="label">research papers on {groups.filter((g) => g.papers.length).length} kinds of failure</div>
+          <div className="label">research papers behind the solutions for {sols.length} kinds of failure</div>
         </button>
-        <button type="button" className="card stat" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => goTo('fixes')}>
-          <div className="value">{v.fixes_checked ? <>{v.failures_removed}<small>/ {v.fixes_checked}</small></> : (out.fixes || []).length}</div>
-          <div className="label">{v.fixes_checked ? 'AI fixes that remove the problem (checked in code)' : 'standard fixes (AI fixes not available)'}</div>
+        <button type="button" className="card stat" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => goTo('solutions')}>
+          <div className="value">{r.score}<small> to {r.if_fixed ?? r.score}</small></div>
+          <div className="label">readiness now, and if the chosen solutions are applied</div>
         </button>
-        <div className="card stat">
-          <div className="value">{(out.checks_catalog || []).length}</div>
-          <div className="label">checks run, each a CWE weakness type</div>
-        </div>
+        <button type="button" className="card stat" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => goTo('solutions')}>
+          <div className="value">{v.fixes_checked ? <>{v.failures_removed}<small>/ {v.fixes_checked}</small></> : sols.length}</div>
+          <div className="label">{v.fixes_checked ? 'fixes that remove the problem (checked in code)' : 'solutions chosen from research (AI code not available)'}</div>
+        </button>
       </div>
 
       <div className="card pad"><More label="Table view: every kind with its CWE entry">
@@ -191,8 +191,7 @@ function Point({ f, goTo, hasFix }) {
         <More label="Show the code">
           <Code code={f.context_code} start={f.context_start} mark={f.line} />
         </More>
-        <button type="button" className="chip" onClick={() => goTo('research', { by: 'type', value: f.type, label: f.title })}>Research on this</button>
-        {hasFix && <button type="button" className="chip" onClick={() => goTo('fixes', { by: 'type', value: f.type, label: f.title })}>See the fix</button>}
+        {hasFix && <button type="button" className="chip" onClick={() => goTo('solutions', { by: 'type', value: f.type, label: f.title })}>See the solution</button>}
       </div>
     </div>
   )
@@ -210,7 +209,7 @@ function Points({ out, focus, goTo }) {
   const all = out.findings || []
   const focused = focus ? all.filter((f) => MATCH[focus.by]?.(f, focus.value)) : all
   const list = focused.filter((f) => level === 'all' || f.severity === level)
-  const fixed = new Set((out.fixes || []).map((x) => (all.find((f) => f.id === x.id) || {}).type))
+  const fixed = new Set((out.solutions || []).map((x) => x.type))
   return (
     <div className="stack-lg">
       {focus && (
@@ -233,143 +232,191 @@ function Points({ out, focus, goTo }) {
   )
 }
 
-function Research({ out, focus, goTo }) {
-  const picked = focus?.by === 'type' ? focus.value : null
-  useScrollTo(`research-${picked}`, !!picked, focus)
-  const groups = out.research || []
-  const all = groups.flatMap((g) => g.papers.map((p) => ({ ...p, kind: g.title })))
-  const yearData = yearColumns(all)
-  const span = all.map((p) => p.year).filter(Boolean).sort((a, b) => a - b)
+const WORK_NAME = { small: 'Small', medium: 'Medium', large: 'Large' }
+
+/** The answer to "what parameters is the solution chosen on?", shown once above the cards. */
+function HowChosen({ out }) {
+  const r = out.readiness || {}
+  const params = [
+    ['Research support', '50 points', 'How many papers found live back this solution. Full points at 3 papers.'],
+    ['Paper match', '30 points', 'How close the best of those papers is to this problem, compared with the other options.'],
+    ['Work needed', '20 points', 'Small 20, medium 10, large 0 (lines to change, new library or not).'],
+  ]
   return (
-    <div className="stack-lg">
-      {all.length > 0 && (
-        <div className="grid g2">
-          <div className="card pad stack">
-            <div className="row between"><h3>Results that named the failure</h3><span className="tiny muted">live from {out.research_backend}</span></div>
-            <HBars rows={groups.map((g) => {
-              const t = (out.failure_types || []).find((x) => x.type === g.type) || {}
-              const relevant = g.relevant ?? g.papers.length
-              return { key: g.type, label: g.title, sub: t.cwe, value: relevant + g.dropped,
-                parts: [{ value: g.papers.length, tone: 'accent' }, { value: relevant - g.papers.length, tone: 'info' }, { value: g.dropped, tone: 'var(--line-strong)' }],
-                display: `${relevant} of ${relevant + g.dropped}`,
-                tip: `${g.title}: ${relevant + g.dropped} results, ${relevant} named the failure, best ${g.papers.length} shown` }
-            })} onPick={(r) => goTo('research', { by: 'type', value: r.key, label: r.label })}
-            legend={[{ label: 'Shown (best match)', tone: 'accent' }, { label: 'Also named the failure', tone: 'info' }, { label: 'Left out', tone: 'var(--line-strong)' }]} />
+    <div className="card pad stack">
+      <div className="row between">
+        <h3>How a solution is chosen</h3>
+        {r.if_fixed !== undefined && <span className="small">Readiness <strong>{r.score}</strong> now, <strong>{r.if_fixed}</strong> if the chosen solutions are applied</span>}
+      </div>
+      <div className="grid g3">
+        {params.map(([name, pts, text]) => (
+          <div key={name} className="soft stack" style={{ padding: '10px 12px', gap: 4 }}>
+            <div className="row between"><strong style={{ fontWeight: 600 }}>{name}</strong><span className="mono tiny">{pts}</span></div>
+            <div className="tiny muted">{text}</div>
           </div>
-          <div className="card pad stack">
-            <div className="row between"><h3>When they were published</h3><span className="tiny muted">{all.length} papers, {span[0]} to {span[span.length - 1]}</span></div>
-            <Columns data={yearData} height={130} />
-          </div>
-        </div>
-      )}
-      <div className="tiny muted">A paper is kept only if its title or abstract names the failure, then ranked by text similarity. The quoted line is copied from the abstract.</div>
-      {groups.map((g) => {
-        const t = (out.failure_types || []).find((x) => x.type === g.type) || {}
-        return (
-          <div key={g.type} id={`research-${g.type}`} className={`card pad stack ${picked === g.type ? 'picked' : ''}`}>
-            <div className="row between">
-              <div className="row"><h3>{g.title}</h3><Cwe id={t.cwe} />
-                <button type="button" className="chip" onClick={() => goTo('points', { by: 'type', value: g.type, label: g.title })}>{t.count} found in your code</button></div>
-              <span className="tiny muted">Searched: {g.queries.join(' · ')}</span>
-            </div>
-            {g.papers.map((p, i) => (
-              <div key={p.ref} className="paper">
-                <span className="ref">{p.ref}</span>
-                <div className="stack" style={{ gap: 4 }}>
-                  <SafeLink href={p.url}><span className="paper-title">{p.title}</span></SafeLink>
-                  <div className="tiny muted">{authors(p.authors)}{p.year ? ` · ${p.year}` : ''} · {SOURCE_NAMES[p.source] || p.source}{p.citation_count ? ` · ${p.citation_count} citations` : ''}</div>
-                  {i === 0 && p.key_sentence && <div className="quote">"{p.key_sentence}"</div>}
-                  <More label="Abstract, links and reference">
-                    {i > 0 && p.key_sentence && <div className="quote" style={{ marginBottom: 8 }}>"{p.key_sentence}"</div>}
-                    <p className="small" style={{ marginTop: 0 }}>{p.abstract || 'No abstract available.'}</p>
-                    <div className="paper-links" style={{ marginBottom: 6 }}>
-                      <SafeLink href={p.url}>Open paper</SafeLink>
-                      {p.pdf_url && <SafeLink href={p.pdf_url}>PDF</SafeLink>}
-                      {p.doi && <SafeLink href={`https://doi.org/${p.doi}`}>DOI</SafeLink>}
-                    </div>
-                    <div className="mono tiny muted">{p.ieee}</div>
-                  </More>
-                </div>
-                <div className="sim stack" style={{ gap: 4 }}>
-                  <span className="tiny muted">Match {Math.round(p.similarity * 100)}%</span>
-                  <Bar value={p.similarity * 100} max={Math.max(...g.papers.map((x) => x.similarity * 100), 1)} tone="good" />
-                </div>
-              </div>
-            ))}
-            {!g.papers.length && <div className="small muted">No paper that names this failure was found. Nothing was invented in its place.</div>}
-          </div>
-        )
-      })}
-      {!groups.length && <div className="empty">No paper search ran.</div>}
-      {(out.notes || []).length > 0 && <More label="Notes"><ul className="list small">{out.notes.map((n, i) => <li key={i}>{plainText(n)}</li>)}</ul></More>}
+        ))}
+      </div>
+      <div className="tiny muted">Each kind of failure has 2 or 3 known solutions. The one with the highest score is chosen, all in code. Then the AI writes it as code and code checks the result: it parses, the same check passes, its settings appear in the code, and every citation is a paper that was found.</div>
     </div>
   )
 }
 
-function FixCard({ x, f, picked }) {
-  const ai = x.generated_by === 'llm'
-  const k = x.checks || {}
+function PaperRow({ p, options, first }) {
+  const names = (p.backs || []).map((k) => (options.find((o) => o.key === k) || {}).name).filter(Boolean)
   return (
-    <div className={`card pad-lg stack ${picked ? 'picked' : ''}`} id={`fix-${f?.type}`}>
+    <div className="paper" style={{ gridTemplateColumns: '38px minmax(0, 1fr)' }}>
+      <span className="ref">{p.ref}</span>
+      <div className="stack" style={{ gap: 4 }}>
+        <SafeLink href={p.url}><span className="paper-title">{p.title}</span></SafeLink>
+        <div className="tiny muted">{authors(p.authors)}{p.year ? ` · ${p.year}` : ''} · {SOURCE_NAMES[p.source] || p.source}{p.citation_count ? ` · ${p.citation_count} citations` : ''}</div>
+        <div className="tiny">Backs: {names.join(', ')}</div>
+        {first && p.key_sentence && <div className="quote">"{p.key_sentence}"</div>}
+        <More label="Abstract, links and reference">
+          {!first && p.key_sentence && <div className="quote" style={{ marginBottom: 8 }}>"{p.key_sentence}"</div>}
+          <p className="small" style={{ marginTop: 0 }}>{p.abstract || 'No abstract available.'}</p>
+          <div className="paper-links" style={{ marginBottom: 6 }}>
+            <SafeLink href={p.url}>Open paper</SafeLink>
+            {p.pdf_url && <SafeLink href={p.pdf_url}>PDF</SafeLink>}
+            {p.doi && <SafeLink href={`https://doi.org/${p.doi}`}>DOI</SafeLink>}
+          </div>
+          <div className="mono tiny muted">{p.ieee}</div>
+        </More>
+      </div>
+    </div>
+  )
+}
+
+function Options({ sol }) {
+  return (
+    <div className="table-wrap">
+      <table className="tbl">
+        <thead><tr><th>Solution</th><th>Research support</th><th>Paper match</th><th>Work needed</th><th>Score</th></tr></thead>
+        <tbody>
+          {sol.options.map((o) => (
+            <tr key={o.key} style={o.chosen ? { background: 'color-mix(in srgb, var(--accent) 7%, transparent)' } : undefined}>
+              <td>
+                <div className="row" style={{ gap: 6 }}><span style={{ fontWeight: o.chosen ? 650 : 500 }}>{o.name}</span>{o.chosen && <Tag tone="good">Chosen</Tag>}</div>
+                <div className="tiny muted">{o.how}</div>
+              </td>
+              <td><span className="mono">{o.paper_count}</span> paper{o.paper_count === 1 ? '' : 's'}{o.refs.length > 0 && <span className="tiny muted"> ({o.refs.join(', ')})</span>}<div className="tiny muted">{o.parts.support} pts</div></td>
+              <td>{o.paper_count ? `${Math.round(o.match_vs_best * 100)}% of best` : 'none'}<div className="tiny muted">{o.parts.match} pts</div></td>
+              <td>{WORK_NAME[o.work]}<div className="tiny muted">{o.parts.work} pts</div></td>
+              <td style={{ minWidth: 90 }}><div className="mono" style={{ fontWeight: 650 }}>{o.score}</div><Bar value={o.score} max={100} tone={o.chosen ? 'good' : ''} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function SolutionCard({ sol, f, picked, goTo }) {
+  const x = sol.fix
+  const chosen = sol.options.find((o) => o.chosen) || {}
+  const ai = x?.generated_by === 'llm'
+  const k = x?.checks || {}
+  const mine = sol.papers.filter((p) => chosen.refs?.includes(p.ref))
+  const others = sol.papers.filter((p) => !chosen.refs?.includes(p.ref))
+  return (
+    <div className={`card pad-lg stack ${picked ? 'picked' : ''}`} id={`sol-${sol.type}`}>
       <div className="row between">
         <div className="row">
-          <span className="mono" style={{ fontWeight: 600 }}>{x.id}</span>
-          <strong style={{ fontWeight: 650 }}>{f?.title}</strong>
-          {f && <Tag tone={SEV_TONE[f.severity]}>{f.severity}</Tag>}
+          <h3>{sol.title}</h3>
+          <Tag tone={SEV_TONE[sol.severity]}>{sol.severity}</Tag>
+          <Cwe id={sol.cwe} />
+          <button type="button" className="chip" onClick={() => goTo('points', { by: 'type', value: sol.type, label: sol.title })}>{sol.count} found in your code</button>
         </div>
-        <div className="row">{f && <Where f={f} />}<Source value={ai ? 'llm' : 'fallback'} /></div>
+        {sol.readiness_gain > 0 && <span className="small">+{sol.readiness_gain} readiness points if fixed everywhere</span>}
       </div>
-      <p className="small" style={{ margin: 0 }}>{x.what_can_go_wrong}</p>
-      {x.research_note && (
-        <div className="soft small" style={{ padding: '10px 12px' }}>
-          <strong style={{ fontWeight: 600 }}>What research says: </strong>{x.research_note}
-          {ai && x.cited_refs?.length > 0 && <span className="tiny muted"> (papers on the Research tab)</span>}
+      <p className="small" style={{ margin: 0 }}><strong style={{ fontWeight: 600 }}>Problem: </strong>{x?.what_can_go_wrong}</p>
+
+      <Options sol={sol} />
+      {sol.choice_reason && <div className="tiny muted">{sol.choice_reason}</div>}
+
+      {x && (
+        <div className="soft stack" style={{ padding: '12px 14px', gap: 8 }}>
+          <div className="row between">
+            <strong style={{ fontWeight: 650 }}>Chosen solution: {chosen.name}</strong>
+            <div className="row">{f && <Where f={f} />}<Source value={ai ? 'llm' : 'fallback'} /></div>
+          </div>
+          <div className="small">{x.why_it_works ? plainText(x.why_it_works) : chosen.how}</div>
+          {(x.settings || []).length > 0 && (
+            <div className="table-wrap">
+              <table className="tbl">
+                <thead><tr><th>Setting</th><th>Value</th><th>Why</th>{ai && <th>In the code</th>}</tr></thead>
+                <tbody>
+                  {x.settings.map((st) => (
+                    <tr key={st.name}>
+                      <td className="mono">{st.name}</td><td className="mono">{st.value}</td>
+                      <td className="tiny">{st.why}{!ai && <span className="muted"> (common starting value)</span>}</td>
+                      {ai && <td><span className={`check ${st.in_code ? 'ok' : 'no'}`}>{st.in_code ? '✓ yes' : '✗ no'}</span></td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {ai && (
+            <div className="row" style={{ gap: 6 }}>
+              <span className={`check ${k.compiles ? 'ok' : 'no'}`}>{k.compiles ? '✓' : '✗'} Parses as Python</span>
+              <span className={`check ${k.failure_gone ? 'ok' : 'no'}`}>{k.failure_gone ? '✓' : '✗'} Same check passes now</span>
+              {k.settings_in_code !== null && <span className={`check ${k.settings_in_code ? 'ok' : 'no'}`}>{k.settings_in_code ? '✓' : '✗'} Settings are in the code</span>}
+              <span className={`check ${k.citations_valid ? 'ok' : 'no'}`}>{k.citations_valid ? '✓' : '✗'} Citations are papers found</span>
+            </div>
+          )}
+          {f && (
+            <More label={ai && x.fixed_code ? 'Show the code: now and with the fix' : 'Show the code'}>
+              {ai && x.fixed_code ? (
+                <div className="grid g2">
+                  <div className="stack" style={{ gap: 6 }}><div className="tiny muted">Code now</div><Code code={f.context_code} start={f.context_start} mark={f.line} tone="before" /></div>
+                  <div className="stack" style={{ gap: 6 }}><div className="tiny muted">With the fix (not applied)</div><Code code={x.fixed_code} start={0} tone="after" /></div>
+                </div>
+              ) : <Code code={f.context_code} start={f.context_start} mark={f.line} />}
+            </More>
+          )}
         </div>
       )}
-      {ai && (
-        <div className="row" style={{ gap: 6 }}>
-          <span className={`check ${k.compiles ? 'ok' : 'no'}`}>{k.compiles ? '✓' : '✗'} Parses as Python</span>
-          <span className={`check ${k.failure_gone ? 'ok' : 'no'}`}>{k.failure_gone ? '✓' : '✗'} Same check passes now</span>
-          <span className={`check ${k.citations_valid ? 'ok' : 'no'}`}>{k.citations_valid ? '✓' : '✗'} Citations point to real results</span>
-          {k.abstract_support !== null && k.abstract_support !== undefined && <span className="check">{Math.round(k.abstract_support * 100)}% of the note's words are in the cited abstracts</span>}
+
+      {mine.length > 0 && (
+        <div className="stack" style={{ gap: 0 }}>
+          <div className="tiny muted">Papers behind the chosen solution</div>
+          {mine.map((p, i) => <PaperRow key={p.ref} p={p} options={sol.options} first={i === 0} />)}
         </div>
       )}
-      {ai && x.fixed_code ? (
-        <div className="grid g2">
-          <div className="stack" style={{ gap: 6 }}><div className="tiny muted">Code now</div><Code code={f?.context_code} start={f?.context_start} mark={f?.line} tone="before" /></div>
-          <div className="stack" style={{ gap: 6 }}><div className="tiny muted">Suggested version (not applied)</div><Code code={x.fixed_code} start={0} tone="after" /></div>
-        </div>
-      ) : (
-        <>
-          <div className="small"><strong style={{ fontWeight: 600 }}>Standard fix: </strong>{x.fix_hint}</div>
-          {f && <More label="Show the code"><Code code={f.context_code} start={f.context_start} mark={f.line} /></More>}
-        </>
+      {others.length > 0 && (
+        <More label={`Papers behind the other options (${others.length})`}>
+          {others.map((p) => <PaperRow key={p.ref} p={p} options={sol.options} />)}
+        </More>
       )}
+      {!sol.papers.length && <div className="small muted">{sol.searched ? 'No paper that names one of these solutions was found. Nothing was invented in its place.' : 'Paper search did not run.'}</div>}
+      <div className="tiny muted">Searched: {sol.queries.join(' · ')}{sol.dropped ? ` · ${sol.dropped} result${sol.dropped === 1 ? '' : 's'} left out (named no solution)` : ''}</div>
     </div>
   )
 }
 
-function Fixes({ out, focus }) {
+function Solutions({ out, focus, goTo }) {
   const byId = Object.fromEntries((out.findings || []).map((f) => [f.id, f]))
   const picked = focus?.by === 'type' ? focus.value : null
-  useScrollTo(`fix-${picked}`, !!picked, focus)
-  const v = out.verification || {}
+  useScrollTo(`sol-${picked}`, !!picked, focus)
+  const list = out.solutions || []
   return (
     <div className="stack-lg">
-      {v.fixes_checked > 0 && (
+      <HowChosen out={out} />
+      {list.length > 0 && (
         <div className="card pad stack">
-          <div className="row between"><h3>Fix checks, run in code</h3>{v.citations_removed > 0 && <Tag tone="warn">{v.citations_removed} invalid citation(s) removed</Tag>}</div>
-          <HBars max={v.fixes_checked} rows={[
-            { label: 'Parses as Python', value: v.fixes_compiling, display: `${v.fixes_compiling}/${v.fixes_checked}`, tone: 'good' },
-            { label: 'Same check passes now', value: v.failures_removed, display: `${v.failures_removed}/${v.fixes_checked}`, tone: 'good' },
-            { label: 'Notes backed by a paper', value: v.notes_with_papers, display: `${v.notes_with_papers}/${(out.fixes || []).length}`, tone: 'accent' },
-          ]} />
+          <div className="row between"><h3>Score of each solution</h3><span className="tiny muted">papers live from {out.research_backend}</span></div>
+          <HBars max={100} rows={list.flatMap((s) => s.options.map((o) => ({
+            key: `${s.type}:${o.key}`, type: s.type, label: o.name, sub: s.title, value: o.score, display: `${o.score}`,
+            tone: o.chosen ? 'good' : 'var(--line-strong)',
+            tip: `${s.title}: ${o.name}, score ${o.score} (research ${o.parts.support}, match ${o.parts.match}, work ${o.parts.work})${o.chosen ? ', chosen' : ''}. Click for details`,
+          })))} labelWidth={210} onPick={(r) => goTo('solutions', { by: 'type', value: r.type, label: r.sub })}
+          legend={[{ label: 'Chosen', tone: 'good' }, { label: 'Other options', tone: 'var(--line-strong)' }]} />
         </div>
       )}
-      <div className="tiny muted">One fix per kind of failure, most serious first. Nothing is applied to your files.</div>
-      {(out.fixes || []).map((x) => <FixCard key={x.id} x={x} f={byId[x.id]} picked={picked && byId[x.id]?.type === picked} />)}
-      {!(out.fixes || []).length && <div className="empty">No failure points, so nothing to fix.</div>}
-      {out.fallback_reason && <div className="tiny muted">AI fixes not available: {plainText(out.fallback_reason)}</div>}
+      {list.map((s) => <SolutionCard key={s.type} sol={s} f={s.fix ? byId[s.fix.id] : null} picked={picked === s.type} goTo={goTo} />)}
+      {!list.length && <div className="empty">No failure points, so nothing to solve.</div>}
+      {out.fallback_reason && <div className="tiny muted">AI code not available: {plainText(out.fallback_reason)}</div>}
+      {(out.notes || []).length > 0 && <More label="Notes"><ul className="list small">{out.notes.map((n, i) => <li key={i}>{plainText(n)}</li>)}</ul></More>}
     </div>
   )
 }
@@ -384,12 +431,10 @@ export default function FailureResult({ run }) {
   }
   // Clicking a chart item opens a tab focused on that item.
   const go = (id, f = null) => { setTab(id); setFocus(f) }
-  const papers = (out.research || []).reduce((n, g) => n + g.papers.length, 0)
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'points', label: 'Failure points', count: (out.findings || []).length },
-    { id: 'research', label: 'Research', count: papers },
-    { id: 'fixes', label: 'Fixes', count: (out.fixes || []).length },
+    { id: 'solutions', label: 'Solutions', count: (out.solutions || []).length },
     { id: 'trace', label: 'How it ran' },
   ]
   return (
@@ -398,8 +443,7 @@ export default function FailureResult({ run }) {
       <Tabs tabs={tabs} value={tab} onChange={(id) => go(id)} />
       {tab === 'overview' && <Overview out={out} goTo={go} />}
       {tab === 'points' && <Points out={out} focus={focus} goTo={go} />}
-      {tab === 'research' && <Research out={out} focus={focus} goTo={go} />}
-      {tab === 'fixes' && <Fixes out={out} focus={focus} />}
+      {tab === 'solutions' && <Solutions out={out} focus={focus} goTo={go} />}
       {tab === 'trace' && <TraceView state={state} calls={run.calls} />}
     </div>
   )

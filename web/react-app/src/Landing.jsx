@@ -19,7 +19,7 @@ const SHEET = [
   ['Idea score', '7-category rubric, computed in code'],
   ['Code search', 'BM25 keywords + MiniLM embeddings'],
   ['Failure checks', '11 fixed checks, each named by its CWE weakness type'],
-  ['Research per failure', 'Live paper search; a paper is kept only if it names the failure'],
+  ['Solutions per failure', '2-3 known solutions per failure kind, backed by live papers, picked by a fixed score'],
   ['Prototype', 'FastAPI + one page, tested with pytest; 7 app types (store, booking, tracker, monitor, review, bill split, directory)'],
   ['Runs on', 'One Python server on this computer'],
 ]
@@ -64,12 +64,12 @@ const TOOLS = [
     id: 'failure',
     n: '3',
     name: 'Failure Simulator',
-    line: 'Step 3. Where will the code fail on launch day, and what does research say?',
+    line: 'Step 3. Where will the code fail on launch day, and which fix does research back?',
     steps: [
       'Fixed checks find failure points, each named by its CWE type',
       'The call graph shows which features each failure would break',
-      'Live research papers on every kind of failure found',
-      'Suggested fixes, checked in code before you see them',
+      'Live research papers back 2-3 known solutions for each kind of failure',
+      'A fixed score (research support, paper match, work needed) picks one; its code is checked'
     ],
   },
 ]
@@ -111,7 +111,7 @@ export default function Landing({ onEnter, theme, setTheme }) {
           <p className="l-lead">
             Cooperating AI agents check your idea against real research papers and build a small
             working prototype. Then they review your code and find where it would fail before launch,
-            with research papers on each kind of failure. Code checks every answer before you see it.
+            with the solution research papers back for each one. Code checks every answer before you see it.
           </p>
           <div className="row" style={{ gap: 12 }}>
             <button className="btn primary l-big" onClick={() => onEnter('startup')}>Open the app</button>
