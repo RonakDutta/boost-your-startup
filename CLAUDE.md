@@ -44,7 +44,7 @@ The user's goal: **impress teachers in a viva**. The teachers care mostly about 
 ```bash
 pip install -r requirements.txt
 python app.py                                   # http://127.0.0.1:8000  (new UI at /, old UI at /legacy)
-GROQ_API_KEY= pytest -q                         # 147 pass, 3 live smoke tests skip without a key
+GROQ_API_KEY= pytest -q                         # 148 pass, 3 live smoke tests skip without a key
 python evaluation/compare_baseline.py           # naive vs AST chunking (computed)
 python evaluation/retrieval_benchmark.py        # BM25 / vector / hybrid Top-1, Top-3, MRR
 python evaluation/free_tier_budget.py           # token plan vs the model limits (no quota used)
@@ -95,19 +95,27 @@ PRD (session) → Spec Planner (top 3 requirements, code) → Code Writer (1 AI 
 - Budget: `prototype` 4800 max tokens (reasoning tokens count too), `prototype_fix` 4000; both fit one model's 8k/minute. Calls use `min_answer_tokens` (never shrunk below 4000/3000: a shrunk code answer is cut off; it waits up to 65 s for a window instead), `use_cache=False` (Build again = new code) and `timeout=90`. Cut-off answers (`finish_reason == "length"`) are never cached anywhere.
 - A file missing or cut off in the answer goes to the Code Fixer (asked for just that file), not straight to the fallback. `runtime_check()` fails the build with a clear pip message if fastapi/uvicorn/pytest/httpx cannot be imported in the sandbox env (site-packages dirs are passed via PYTHONPATH so `pip install --user` setups work).
 
-### Failure Simulator (`agents/failure_agent.py` + `tools/failure_checks.py`)
+### Failure Simulator (`agents/failure_agent.py` + `tools/failure_checks.py` + `tools/failure_solutions.py`)
+Idea (user, Dec 2026): find where the product can fail, then use research papers to find the solution.
 ```
 (clone if GitHub URL) → AST index → Failure Scanner (11 AST checks, CWE each, test files skipped, secrets masked)
   → Failure Spread (ChangeImpactAgent callers + entry points; scenario text from a per-type template, no AI)
-  → Failure Research (top 5 failure types: 2 queries each on arXiv/S2/OpenAlex; keep a paper only if it names the
-    failure (`must` word patterns); rank by MiniLM/TF-IDF similarity to the type's topic; key sentence = abstract
-    sentence with most topic words)
-  → Fix Advisor (1 AI call, `failure_fix` 2.6k tokens, one failure point per type, max 5; papers given as [R1..R3])
-  → Fix Critic (fix parses, the same check no longer fires on it, [R] citations must be retrieved papers, abstract
-    support ratio; a research note without a valid citation is dropped)
+  → Solution Research (top 5 failure kinds; each kind has 2-3 known code-level solutions in `failure_solutions.SOLUTIONS`;
+    one query per solution on arXiv/S2/OpenAlex; a paper backs a solution only if it names the technique (`words`),
+    and for general techniques also the failure (`need_failure`); MiniLM/TF-IDF similarity paper x solution)
+  → Solution Ranking (code, no AI): score /100 = research support 50 (papers backing it, full at 3)
+    + paper match 30 (best similarity, relative to the best option) + work needed 20 (small 20, medium 10, large 0);
+    tie = less work. Papers numbered R1.. with the chosen option's first. Key sentence per paper picked for its solution.
+  → Fix Writer (1 AI call, `failure_fix` 3k tokens, most serious point per kind, max 5): code for the chosen
+    solution + `settings[]{name, value, why}` (values the fix uses) + `why_it_works` citing [R..]
+  → Fix Critic (fix parses, the same check no longer fires, each setting value appears in the code, [R] citations must
+    be papers of the chosen solution, abstract support ratio)
 ```
+- This answers the teacher's viva question "on what parameters is the solution chosen?": the three score parameters, then the four code checks. Weights are a design choice; the UI says so ("How a solution is chosen").
+- Readiness `if_fixed` and per-kind `readiness_gain` = the same readiness formula with those kinds removed ("if the chosen solutions are applied at every place").
+- Options are code fixes only (no "run a scanner" process advice): the Fix Writer must be able to write the chosen option as code.
 - Readiness = 100 - 8 per high, 4 per medium, 1 per low, each kind counted at most twice (computed in code). The demo repo `sample_startup_repo/` (CampusEats, made up) has 12 planted failure points of 9 kinds and scores 31.
-- No AI: standard fix per type + "closest paper" note from the abstract, labelled fallback. `failure_simulator.research_enabled` overrides `PRIOR_ART_ENABLED` (tests).
+- No AI: the chosen solution in words, its starting `settings` from the catalogue (labelled "common starting value") and a sentence from the top paper's abstract, labelled fallback. `failure_simulator.research_enabled` overrides `PRIOR_ART_ENABLED` (tests).
 - Started from the Prototype tab too ("Check for failure points", `copilot:failure` event). Route `#/app/failure`.
 
 ### API (FastAPI, `app.py`)
@@ -127,7 +135,7 @@ PRD (session) → Spec Planner (top 3 requirements, code) → Code Writer (1 AI 
 - **Idea:** `project_title`, `problem_statement`, `core_value_prop`, `target_personas`, `mvp_features`, `competitors[]`, `tech_stack{layer: {choice, rationale, tradeoffs}}`, `citations[] (is_live)`, `scorecard{total_score, verdict, verdict_summary, categories[], evidence_confidence, ...}`, `kill_report{fatal_flaws[], bear_case_summary, ...}`, `reconciliation{verdict, must_have_mitigations, key_tradeoffs}`, `prd{product_vision, user_stories, functional_requirements, *_diagram_mermaid}`, `phases[]`, `risks[]`, **`prior_art`** (below), `provenance{section: llm|fallback|deterministic}`, `sections_13` (14 entries when prior art ran), `full_report_markdown`.
 - **`prior_art`:** `papers[]{ref_id, title, authors, year, venue, abstract, url, pdf_url, doi, source, also_found_in, citation_count, similarity}`, `novelty_index`, `novelty_band`, `closest_similarity`, `evidence_confidence`, `similarity_backend`, `search_backend`, `queries`, `comparisons[]{ref, what_it_does, overlap, paper_is_stronger_at, idea_adds, overlap_level, abstract_support}`, `research_gap`, `positioning`, `related_work`, `ieee_references[]`, `bibtex`, `similarity_map[]{label, x, y, is_idea, similarity}`, `verification{comparisons_kept, invalid_refs_dropped, citations_removed, avg_abstract_support}`, `notes[]`, `generation_source`.
 - **Prototype build:** `id`, `title`, `path`, `generation_source`, `fallback_reason`, `repaired`, `build_mode (design|full)`, `app_kind`, `spec{requirements[]}`, `files[]{path, lines, written_by: generated|ai|fallback|template, content}`, `checks{safety_ok, compile_ok, tests{ok, passed, failed, errors, total, output, duration_ms}, server{ok, url, port, ms, error}, endpoints[]{method, path, status|null, ms}}`. Monitor status: `state (running|crashed|stopped)`, `url`, `uptime_s`, `auto_stop_in_s`, `requests_visitors`, `requests_checks`, `server_errors`, `client_errors`, `avg_ms`, `recent[]`, `recent_errors[]`, `server_log[]`.
-- **Failure:** `type: failure_analysis`, `summary`, `readiness{score, band, formula, penalties[]}`, `counts{high, medium, low, total, files_scanned}`, `failure_types[]{type, title, cwe, cwe_name, cwe_url, severity, why, fix, count}`, `findings[]{id, type, title, severity, cwe, file_path, line, symbol, code_line, context_start, context_code, callers[], entrypoints[], scenario}`, `research[]{type, title, queries, papers[]{ref, title, authors, year, venue, url, pdf_url, doi, source, similarity, abstract, key_sentence, ieee}, dropped}`, `fixes[]{id, what_can_go_wrong, fixed_code, fix_hint, research_note, cited_refs, generated_by, checks{compiles, failure_gone, citations_valid, abstract_support}}`, `verification`, `notes`, `generation_source`, `provenance`.
+- **Failure:** `type: failure_analysis`, `summary`, `readiness{score, band, formula, penalties[]}`, `counts{high, medium, low, total, files_scanned}`, `failure_types[]{type, title, cwe, cwe_name, cwe_url, severity, why, fix, count}`, `findings[]{id, type, title, severity, cwe, file_path, line, symbol, code_line, context_start, context_code, callers[], entrypoints[], scenario}`, `readiness.if_fixed`, `solutions[]{type, title, cwe, severity, count, queries, searched, relevant, dropped, chosen, choice_reason, readiness_gain, options[]{key, name, how, work, query, refs, paper_count, match, match_vs_best, score, parts{support, match, work}, chosen}, papers[]{ref, title, authors, year, venue, url, pdf_url, doi, source, similarity, abstract, key_sentence, ieee, backs[]}, fix}`, `solution_formula`, `fixes[]{id, type, solution, what_can_go_wrong, fixed_code, fix_hint, why_it_works, cited_refs, settings[]{name, value, why, source, in_code}, generated_by, checks{compiles, failure_gone, settings_in_code, citations_valid, abstract_support}}`, `verification`, `notes`, `generation_source`, `provenance`.
 - **Code:** `summary`, `question_mode`, `candidates[]{rank, file_path, symbol_name, line_start, line_end, confidence, why_problematic, wrong_code, recommended_pattern, explanation_of_change, generated_by, verification{file_exists, symbol_exists, lines_in_bounds, in_retrieved_evidence, quote_matches_disk, fix_compiles}}`, `critic{grounding_score, is_valid, total_checked, total_verified, code_quote_matches, fixes_compiling, fixes_checked, flags}`, `impact{target_symbol, risk_level, blast_radius_score, direct_callers[], indirect_callers[], affected_tests, affected_entrypoints, mermaid_diagram, recommendations}`, `flow{hops[]}`, `retrieved_locations[]`, `indexed_summary`, `retrieval_backend`, `local_repo_path`.
 
 ---
@@ -146,7 +154,7 @@ PRD (session) → Spec Planner (top 3 requirements, code) → Code Writer (1 AI 
 - `agents/idea_agent.py`, `market_agent.py`, `kill_agent.py` (+ reconciler), `prd_agent.py`, `roadmap_agent.py`: idea track. Every result has `generation_source` + `fallback_reason`.
 - `agents/conversation_session.py`: follow-up engine, `SessionManager` (LRU + TTL + SQLite).
 - `agents/prototype_agent.py` (builder + prompts), `agents/prototype_templates.py` (main.py, base.css, fallback app), `tools/prototype_sandbox.py` (safety check, compile, pytest, process manager, monitor, zip).
-- `agents/failure_agent.py` (Failure Simulator pipeline), `tools/failure_checks.py` (checks, CWE catalogue with research queries, readiness, fix check), `sample_startup_repo/` (demo repo with planted failure points; do not "fix" it).
+- `agents/failure_agent.py` (Failure Simulator pipeline), `tools/failure_checks.py` (checks, CWE catalogue, readiness, fix check), `tools/failure_solutions.py` (2-3 known solutions per failure kind with search query, word patterns, work, starting settings; score formula), `sample_startup_repo/` (demo repo with planted failure points; do not "fix" it).
 - `indexer/`: `ast_parser.py`, `bm25_search.py`, `vector_search.py` (MiniLM once per process), `hybrid_retriever.py`, `index_cache.py`, `github_ingest.py`.
 - `tools/search_tool.py`: Tavily → `ddgs` → DDG Instant Answer → labelled offline references.
 
@@ -158,7 +166,7 @@ PRD (session) → Spec Planner (top 3 requirements, code) → Code Writer (1 AI 
 - `components/charts.jsx`: flat charts with a hover readout, theme colours only (works in dark mode): `HBars` (incl. stacked `parts` + `legend`), `SplitBar`, `Columns`, `yearColumns()`, `Timeline`, `FlowGraph` (columns of nodes + edges, hover highlights a path). Used by the Failure Simulator (points split, kinds, files, spread graph, research results, years, fix checks), Research papers tab (similarity per paper, papers per year, overlap split) and Plan tab (roadmap timeline). Follow the dataviz rules: thin bars (14px), 4px rounded ends, 2px gaps in stacks, legend for 2+ series, text never in the data colour, no rings/gauges, details in "Table view".
 - `components/`: `PipelineGraph` (SVG agent graph), `RunPanel` (live graph + step log + AI calls), `TraceView` ("How it ran" tab), `FollowUp`, `ui.jsx` (Tag, Source, Bar, Score, More, Markdown via marked + DOMPurify, Mermaid lazy-loaded with `securityLevel: 'strict'`, `modelName`, `plainText`).
 - `startup/StartupResult.jsx` (tabs: Overview, Research papers, Scorecard, Market, Risks, Plan, Prototype, How it ran), `startup/Prototype.jsx` (live build graph, stats, live preview iframe, monitor polled every 2 s, checks, code viewer, zip, "Review with Codebase Evaluation" via a `copilot:review` window event), `startup/Papers.jsx` (spotlight, novelty, similarity map, paper list, comparisons, gap/positioning, Related Work, BibTeX).
-- `failure/FailureResult.jsx` (tabs: Overview with readiness and CWE table, Failure points with "If it fails" and callers, Research with papers per failure type, Fixes with checks and before/after, How it ran). `FailurePage` lives in `App.jsx`.
+- `failure/FailureResult.jsx` (tabs: Overview with readiness and CWE table, Failure points with "If it fails" and callers, Solutions: "How a solution is chosen" box, score chart of every option, per kind an options table (papers, match, work, score), the chosen solution with settings, checks and before/after code, and its papers; How it ran). `FailurePage` lives in `App.jsx`.
 - `code/CodeResult.jsx` (tabs: Overview, Findings with verification checks and before/after code, Impact, How it ran).
 - `styles.css`: design tokens (light default, dark via `data-theme`), flat components. Palette: grey background, blue accent (changed from beige/orange so it reads less like an AI product).
 - Legacy UI: `web/templates/index.html` (kept at `/legacy`, not developed further).
@@ -242,7 +250,7 @@ Grounded prompts, deterministic critic with quote-vs-disk and compile checks, ho
 - Landing page: three tools, the Failure Simulator graph, two facts rows, a comparison row, and two verified sources in "Built on this research": Yuan et al., OSDI 2014 ("Simple Testing Can Prevent Most Critical Failures", USENIX link opened and checked) and MITRE CWE.
 - Checked in Chromium on the demo repo without a key: 12 failure points, 15 live arXiv papers on 5 failure types, standard fixes labelled fallback; no sideways scroll at 390px.
 - Tests: 135 pass (`tests/test_failure.py`: each check fires and its safe version does not, readiness cap, fix check, demo repo end to end with stubbed search, AI fixes checked by the critic, SSE endpoint).
-- **Not yet checked with a real key:** the Fix Advisor's AI fixes and research notes. Run the demo repo on the laptop.
+- **Not yet checked with a real key:** the AI fixes (now the Fix Writer, Phase 16). Run the demo repo on the laptop.
 
 ### Phase 10: charts instead of text (same branch)
 - User: "use more graphs, it is a lot of text". Added `components/charts.jsx` and replaced text blocks with charts (see section 5). Tables moved behind "Table view". Checked in Chromium, light and dark, no sideways scroll at 390px.
@@ -285,6 +293,12 @@ Grounded prompts, deterministic critic with quote-vs-disk and compile checks, ho
 - Fixed: a product idea that mentions code ("checks lab code with AST rules") was routed to Codebase Evaluation when sent without a repo (legacy UI, `/api/query`) and failed; now no repo + product description = idea (`_PRODUCT_IDEA` guard in `classify()`). Code track blast radius targeted the file name ("0 callers of py") when the top hit was a module-level chunk; now the first real function/class. Code page summary said "LLM" and cut the question mid-word; code result text now goes through `plainText()`. Landing: "Falls back" wording removed, prototype row lists the 7 app types.
 - Checked in Chromium: every screen of the three tools in light, dark and 390px, no page errors, no sideways scroll.
 - Known, not changed: without MiniLM (cloud) the TF-IDF paper similarity is tiny (about 0.02 for every paper) and ranks papers almost at random, and a module-level `main.py` chunk can rank first in code search. The demo laptop uses MiniLM; install `sentence-transformers` there.
+
+### Phase 16: Failure Simulator finds solutions in research (branch `claude/jolly-edison-k2yf67`)
+- User: the Failure Simulator felt odd (papers described the problem, fixes came separately). Now papers are searched for 2-3 known solutions per failure kind, a computed score picks one, and the AI writes only that solution as code (see section 4). Research + Fixes tabs merged into one Solutions tab; pipeline graph: Find solutions → Pick a solution → Write the fix → Check fixes.
+- Live check in the cloud (OpenAlex answered, arXiv timed out, S2 429) on the demo repo: 35 papers behind 5 kinds, chosen: time limit, retry then report, environment variable, placeholders, data-only format (JSON); readiness 31 now, 87 if applied. Catalogue tuned after that run (dropped process-only options, tightened retry/allow-list/signature word patterns).
+- UI checked in Chromium with a stubbed AI answer (2 AI fixes + 3 built-in): no page errors, no "fallback" text, no sideways scroll at 390px. Tests: `tests/test_failure.py` 7 pass (new `test_solution_score_parameters`); full suite not rerun (user asked to focus on this part).
+- **Not yet checked with a real key:** the Fix Writer's code and settings for each chosen solution. Run the demo repo on the laptop.
 
 ### Measured numbers (real runs, keep updated)
 - Live idea run (Oct 2026, cloud, real key): 7 calls, ~16k tokens, 13 s, no fallbacks; every answer `finish_reason=stop` and used about half its max_tokens. Devil's advocate, Judge and PRD went to gpt-oss-20b because gpt-oss-120b's 8k/minute was used by the parallel steps (by design).

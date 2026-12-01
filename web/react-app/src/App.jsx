@@ -28,8 +28,8 @@ const STARTUP_WHY = [
 ]
 const FAILURE_WHY = [
   ['Checks with a name', 'Every failure point comes from a fixed check tied to a CWE entry, the public list of software weaknesses. The same code gives the same result.'],
-  ['Backed by research', 'Each kind of failure is linked to real papers found live. A paper is shown only if it names that failure.'],
-  ['Fixes are checked', 'A suggested fix must parse, the same check must pass on it, and every citation must point to a paper that was found.'],
+  ['Solutions from research', 'Each kind of failure has 2 or 3 known solutions. Papers found live back each one, and a fixed score picks the best.'],
+  ['Fixes are checked', 'A fix must parse, the same check must pass on it, its settings must be in the code, and every citation must be a paper that was found.'],
 ]
 const CODE_WHY = [
   ['Reads the whole project', 'It parses every file (AST) and builds a call graph, instead of looking at one pasted snippet.'],
@@ -280,7 +280,7 @@ function FailurePage() {
         <div className="hero">
           <div className="eyebrow accent">Failure Simulator</div>
           <h1 className="display">Will your code survive launch day?</h1>
-          <p>Before your startup goes live, find the places where its code is likely to fail. See what each failure would break for your users, and what research papers say about that kind of failure.</p>
+          <p>Before your startup goes live, find the places where its code is likely to fail. See what each failure would break for your users, and the solution that research papers back for it.</p>
         </div>
       )}
       <div className="card composer" style={{ marginTop: run ? 24 : 0 }}>
@@ -301,7 +301,7 @@ function FailurePage() {
       </div>
       {!run && (
         <div className="card pad stack">
-          <div className="row between"><h3>How a run works</h3><span className="tiny muted">Only one step uses AI. The checks, the spread and the paper search are code.</span></div>
+          <div className="row between"><h3>How a run works</h3><span className="tiny muted">Only one step uses AI. The checks, the spread, the paper search and the choice of solution are code.</span></div>
           <PipelineGraph pipeline={FAILURE_PIPELINE} events={[]} phase="idle" />
         </div>
       )}
